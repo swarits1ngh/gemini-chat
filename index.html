@@ -281,6 +281,18 @@ dialog[open]{animation:pop .22s cubic-bezier(.2,0,0,1);display:flex;flex-directi
 .drop.show{display:grid}
 .drop div{background:var(--surface-high);border:2px dashed var(--primary);border-radius:28px;padding:40px 56px;font-size:20px;font-weight:500;color:var(--primary);display:flex;align-items:center;gap:12px}
 .scrim{display:none}
+.lock{position:fixed;inset:0;z-index:200;background:var(--surface);display:grid;place-items:center;padding:16px}
+.lock[hidden]{display:none}
+.lock-card{width:min(400px,100%);background:var(--surface-container);border-radius:28px;padding:32px 24px 24px;text-align:center}
+.lock-card svg{width:48px;height:48px;margin-bottom:12px}
+.lock-card h1{font-size:28px;font-weight:400;margin:0 0 4px}
+.lock-card p{margin:0 0 20px;color:var(--on-surface-variant);font-size:14px}
+.lock-card .field{text-align:left;margin:8px 0 6px}
+.lock-card .field label{background:var(--surface-container)}
+.lock-err{color:var(--error);font-size:13px;min-height:20px;text-align:left;padding:0 16px}
+.lock-card .btn{width:100%;justify-content:center;margin-top:8px}
+.shake{animation:shake .4s}
+@keyframes shake{20%,60%{transform:translateX(-8px)}40%,80%{transform:translateX(8px)}}
 @media (max-width:860px){
   .drawer{position:fixed;inset:0 auto 0 0;z-index:40;border-radius:0 16px 16px 0;transform:translateX(-105%);transition:transform .35s cubic-bezier(.2,0,0,1);margin:0!important;box-shadow:var(--shadow)}
   .app.open .drawer{transform:none}
@@ -341,7 +353,7 @@ dialog[open]{animation:pop .22s cubic-bezier(.2,0,0,1);display:flex;flex-directi
   <div class="dlg-head"><span class="ms" style="color:var(--primary)">settings</span><h3>Settings</h3></div>
   <div class="dlg-body">
     <div class="field"><label>Gemini API key</label><input id="keyInput" type="password" autocomplete="off" spellcheck="false" placeholder="AIza…"><button class="ib sl trail" id="keyEye" type="button"><span class="ms">visibility</span></button></div>
-    <div class="help">Stored only in this browser (localStorage). Get one at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--primary)">aistudio.google.com/apikey</a>.</div>
+    <div class="help"><span id="keySource">Saved in this browser.</span> Get one at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--primary)">aistudio.google.com/apikey</a>.</div>
     <div class="field"><label>Default model for new chats</label><select id="defaultModelSel"></select></div>
     <div class="field"><label>Custom instructions (optional)</label><textarea id="sysInput" placeholder="e.g. Be concise. I'm a student in…"></textarea></div>
     <div class="sect">Theme</div>
@@ -351,6 +363,7 @@ dialog[open]{animation:pop .22s cubic-bezier(.2,0,0,1);display:flex;flex-directi
       <button class="btn outlined sl" id="exportBtn"><span class="ms">download</span>Export chats</button>
       <button class="btn outlined sl" id="importBtn"><span class="ms">upload</span>Import</button>
       <button class="btn text danger sl" id="wipeBtn">Delete all chats</button>
+      <button class="btn text sl" id="lockSiteBtn"><span class="ms">lock</span>Lock this browser</button>
       <input type="file" id="importInput" accept="application/json" hidden>
     </div>
   </div>
@@ -370,6 +383,8 @@ dialog[open]{animation:pop .22s cubic-bezier(.2,0,0,1);display:flex;flex-directi
 </dialog>
 
 <dialog id="lightbox" class="lightbox"><img id="lightImg" alt=""><button class="ib sl" id="lightClose"><span class="ms">close</span></button></dialog>
+<div class="lock" id="lock" hidden><form class="lock-card" id="lockForm"><svg viewBox="0 0 24 24"><path fill="url(#g1)" d="M12 2c.5 5.3 4.7 9.5 10 10-5.3.5-9.5 4.7-10 10-.5-5.3-4.7-9.5-10-10 5.3-.5 9.5-4.7 10-10z"/></svg><h1>Gemini</h1><p>Enter the password to continue</p><div class="field"><label>Password</label><input id="lockInput" type="password" autocomplete="current-password" required><button class="ib sl trail" id="lockEye" type="button"><span class="ms">visibility</span></button></div><div class="lock-err" id="lockErr"></div><button class="btn filled sl" id="lockBtn" type="submit"><span class="ms">lock_open</span>Unlock</button></form></div>
+<script id="vault" type="application/json">{"v":1,"iter":600000,"salt":"NZ6FlkY4F/z5/Nnt5MwtIg==","iv":"eSlGxLNNag4FZv/w","ct":"nGqNlrvnmfQ6DHg1d8S8AErnAbPYbwzNjdd0+cdbzIg=","hasKey":false}</script>
 <div class="snack" id="snack"></div>
 <div class="drop" id="drop"><div><span class="ms">upload_file</span>Drop files to attach</div></div>
 
@@ -1145,8 +1160,39 @@ $('#messages').addEventListener('click', async e => {
   }
 });
 
+/* ---------- password vault ---------- */
+const VAULT = JSON.parse($('#vault').textContent);
+const b64u8 = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
+async function openVault(password) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+  const k = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64u8(VAULT.salt), iterations: VAULT.iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64u8(VAULT.iv) }, k, b64u8(VAULT.ct));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+const vaultId = VAULT.ct.slice(0, 24);
+function ensureUnlocked() {
+  if (store.get('unlocked') === vaultId) return Promise.resolve();
+  const lock = $('#lock'); lock.hidden = false; setTimeout(() => $('#lockInput').focus(), 50);
+  $('#lockEye').onclick = () => { const i = $('#lockInput'); i.type = i.type === 'password' ? 'text' : 'password'; $('#lockEye .ms').textContent = i.type === 'password' ? 'visibility' : 'visibility_off'; };
+  return new Promise(res => {
+    $('#lockForm').onsubmit = async e => {
+      e.preventDefault(); $('#lockErr').textContent = ''; $('#lockBtn').disabled = true; $('#lockBtn').lastChild.textContent = 'Unlocking…';
+      try {
+        const data = await openVault($('#lockInput').value);
+        if (data.key) { settings.key = data.key; saveSettings(); }
+        store.set('unlocked', vaultId); lock.hidden = true; res();
+      } catch {
+        $('#lockErr').textContent = 'Wrong password'; const c = $('#lockForm'); c.classList.remove('shake'); void c.offsetWidth; c.classList.add('shake'); $('#lockInput').select();
+      } finally { $('#lockBtn').disabled = false; $('#lockBtn').lastChild.textContent = 'Unlock'; }
+    };
+  });
+}
+$('#lockSiteBtn').onclick = () => { localStorage.removeItem('gc.unlocked'); settings.key = ''; saveSettings(); location.reload(); };
+
 /* ---------- boot ---------- */
 (async () => {
+  await ensureUnlocked();
+  if (VAULT.hasKey) $('#keySource').textContent = 'Synced to every browser via the encrypted site vault (change it with set-key.mjs).';
   if (store.get('collapsed', false) && innerWidth > 860) $('#app').classList.add('collapsed');
   try { db = await openDB(); state.chats = await tx('chats', 'readonly', s => s.getAll()) || []; }
   catch (e) { snack('Storage unavailable: chats will not be saved'); }
